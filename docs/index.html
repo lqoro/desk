@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; font-src 'self'; connect-src 'self' https://accounts.google.com/gsi/ https://sheets.googleapis.com https://openidconnect.googleapis.com; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Call desk | Ladder Leads</title>
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <a href="#work" class="skip">Skip to call desk</a>
+  <header class="shell-header">
+    <div class="brand">
+      <span class="ladder" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Ladder Leads</span>
+    </div>
+    <p id="snapshot" class="snapshot" role="status">Signed out</p>
+    <div class="header-actions">
+      <span id="whoami" class="who" hidden></span>
+      <button class="plain-button" id="refresh" type="button" hidden>Refresh</button>
+      <button class="plain-button" id="signout" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main class="login-sheet" id="login">
+    <form id="login-form" class="login-card" autocomplete="on">
+      <h1>Sign in to the call desk</h1>
+      <p class="muted">Use the Google account that already has access to the Ladder Leads sheets.</p>
+      <p id="login-error" role="alert" class="notice warn" hidden></p>
+      <label>Master spreadsheet link<input name="master" type="url" autocomplete="off" placeholder="https://docs.google.com/spreadsheets/…" required></label>
+      <button class="primary" type="submit">Continue with Google</button>
+    </form>
+  </main>
+
+  <div class="shell" hidden>
+    <aside class="scope">
+      <p class="scope-heading">Assigned to</p>
+      <div id="caller-buttons" class="scope-buttons" role="group" aria-label="Assigned caller">
+        <button type="button" data-caller="all" aria-pressed="true">All callers</button>
+        <button type="button" data-caller="tito" aria-pressed="false"><span class="initial tito">T</span>Tito</button>
+        <button type="button" data-caller="user" aria-pressed="false"><span class="initial user">Y</span>You</button>
+      </div>
+      <p class="scope-note">Call records are stored in Google Sheets.</p>
+    </aside>
+
+    <main class="sheet" id="work" tabindex="-1">
+      <div class="desk">
+        <div class="title-row">
+          <div>
+            <h1>Call desk</h1>
+            <p id="central-date" class="muted">Central time</p>
+            <p class="muted mobile-snapshot" id="mobile-snapshot"></p>
+          </div>
+          <label class="mobile-scope"><span class="sr-only">Assigned caller</span>
+            <select id="mobile-caller">
+              <option value="all">All callers</option><option value="tito">Tito</option><option value="user">You</option>
+            </select>
+          </label>
+        </div>
+        <p id="load-error" role="alert" class="notice warn" hidden></p>
+        <div class="work-grid">
+          <div class="lists">
+            <section aria-labelledby="queue-title" class="queue">
+              <div class="section-head">
+                <div>
+                  <h2 id="queue-title">Follow-up queue</h2>
+                  <p class="muted" id="queue-summary">Checking scheduled callbacks…</p>
+                </div>
+              </div>
+              <div class="queue-strip" id="queue-scopes" role="group" aria-label="Follow-up filter">
+                <button type="button" data-bucket="due" aria-pressed="true"><span>Due now</span><strong id="count-due">–</strong></button>
+                <button type="button" data-bucket="overdue" aria-pressed="false"><span>Overdue</span><strong id="count-overdue">–</strong></button>
+                <button type="button" data-bucket="today" aria-pressed="false"><span>Today</span><strong id="count-today">–</strong></button>
+                <button type="button" data-bucket="upcoming" aria-pressed="false"><span>Upcoming</span><strong id="count-upcoming">–</strong></button>
+              </div>
+              <ul id="queue-list" class="lead-list"></ul>
+              <p id="queue-empty" class="empty">Loading follow-ups…</p>
+              <button id="more-queue" class="more-button" type="button" hidden>Show more follow-ups</button>
+            </section>
+
+            <section aria-labelledby="business-title" class="directory">
+              <div class="section-head business-heading">
+                <h2 id="business-title">Businesses</h2>
+                <p class="muted" id="business-count" aria-live="polite"></p>
+              </div>
+              <label class="search">
+                <span class="sr-only">Search businesses</span>
+                <input type="search" id="search" placeholder="Search name, city, trade, or phone" autocomplete="off">
+              </label>
+              <ul id="business-list" class="lead-list"></ul>
+              <p id="business-empty" class="empty">Loading businesses…</p>
+              <button id="more-business" class="more-button" type="button" hidden>Show more businesses</button>
+            </section>
+          </div>
+
+          <aside class="detail" aria-label="Business details" id="detail">
+            <button id="close-detail" class="plain-button detail-back" type="button" hidden>← Back to call desk</button>
+            <p class="empty detail-empty" id="detail-empty">Select a business to see its contact details, preview and call history.</p>
+            <p class="notice warn" id="detail-error" role="alert" hidden></p>
+            <div id="detail-body" hidden>
+              <header class="detail-head">
+                <p id="detail-status" class="muted"></p>
+                <h2 id="detail-name" tabindex="-1"></h2>
+                <p id="detail-subtitle" class="muted"></p>
+              </header>
+              <div id="contact" class="contact"></div>
+              <div id="asset-links" class="asset-links"></div>
+              <p id="dnc-notice" class="notice warn" hidden>Do not contact this business.</p>
+              <form id="call-form">
+                <h3>Log a call</h3>
+                <p id="upstream-conflict" class="notice warn" hidden></p>
+                <div class="date-fields">
+                  <label>Last call<input type="date" name="last_call" readonly></label>
+                  <label>Follow-up<input type="date" name="follow_up"></label>
+                </div>
+                <label>Call outcome<input name="result" maxlength="500" type="text" list="outcomes" placeholder="e.g. Left voicemail"></label>
+                <datalist id="outcomes"><option>Left voicemail</option><option>No answer</option><option>Callback requested</option><option>Replied</option><option>Booked</option><option>Do not return</option></datalist>
+                <label>Add a note<textarea name="note" maxlength="4000" rows="3" placeholder="What happened and what’s next?"></textarea></label>
+                <div class="submit-row">
+                  <label>Logged by<select name="actor"><option value="User">You</option><option value="Tito">Tito</option></select></label>
+                  <button class="primary" type="submit">Save update</button>
+                </div>
+                <p id="form-message" role="status" hidden></p>
+                <div id="edit-conflict" class="notice warn" hidden>
+                  <p id="conflict-message"></p>
+                  <button id="rebase" type="button" class="plain-button">Review with latest values</button>
+                </div>
+              </form>
+              <section class="history" aria-labelledby="history-title">
+                <h3 id="history-title">Call history</h3>
+                <ol id="history-list"></ol>
+                <p id="history-empty" class="muted">No updates logged in this dashboard yet.</p>
+              </section>
+              <section class="source-notes" aria-labelledby="source-title">
+                <h3 id="source-title">Notes from Google Sheets</h3>
+                <p id="source-note"></p>
+                <p id="source-site"></p>
+              </section>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>
