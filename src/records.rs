@@ -80,7 +80,9 @@ fn is_screened(value: &str) -> bool {
     matches!(normalize(value).trim_end_matches(['.', '!']), "do not return" | "screened out")
 }
 
-pub fn source_rows(master: &[Vec<String>], tito: &[Vec<String>]) -> Result<Vec<Business>, String> {
+/// The Master rows (merged with the caller sheet), plus the phones of caller-sheet rows that match no Master row
+/// but say "do not contact". Those rows are not listed, yet their phone must still block any Master row that shares it.
+pub fn source_rows(master: &[Vec<String>], tito: &[Vec<String>]) -> Result<(Vec<Business>, BTreeSet<String>), String> {
     let mut primary = read(master, true)?;
     let secondary = read(tito, false)?;
     let mut matches = BTreeMap::<String, Vec<usize>>::new();
@@ -90,10 +92,16 @@ pub fn source_rows(master: &[Vec<String>], tito: &[Vec<String>]) -> Result<Vec<B
         }
     }
     let mut used = BTreeSet::new();
+    let mut stops = BTreeSet::new();
     for lead in secondary {
         // Master is the roster. A caller-sheet row that matches no Master row is not listed as a business
         // (it is usually a lead that was moved out of Master), so it cannot add rows to the desk.
         let Some(indices) = matching_key(&lead).and_then(|key| matches.get(&key)) else {
+            if lead.do_not_call
+                && let Some(phone) = phone_key(&lead.phone)
+            {
+                stops.insert(phone);
+            }
             continue;
         };
         if indices.len() != 1 || !used.insert(indices[0]) {
@@ -104,7 +112,7 @@ pub fn source_rows(master: &[Vec<String>], tito: &[Vec<String>]) -> Result<Vec<B
         }
         merge(&mut primary[indices[0]], lead);
     }
-    Ok(primary)
+    Ok((primary, stops))
 }
 
 fn matching_key(lead: &Business) -> Option<String> {

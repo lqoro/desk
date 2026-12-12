@@ -40,8 +40,9 @@ struct Detail {
 pub fn project(raw: &str) -> Result<String, String> {
     let input: Input = serde_json::from_str(raw).map_err(|_| "Invalid Sheets response.")?;
     let today = date(&input.today).ok_or("Couldn’t determine today’s date.")?;
-    let mut businesses = source_rows(&input.master, &input.tito)?;
+    let (mut businesses, caller_stops) = source_rows(&input.master, &input.tito)?;
     let mut blocked = blocked_phones(&input.do_not_contact)?;
+    blocked.extend(caller_stops);
     let events = journal_rows(&input.events)?;
     let active_ids: BTreeSet<_> = businesses.iter()
         .flat_map(|business| std::iter::once(&business.id).chain(&business.former_ids))

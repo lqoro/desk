@@ -166,3 +166,17 @@ fn the_desk_lists_exactly_the_master_rows_however_many_caller_rows_there_are() {
     assert_eq!(names, ["Kept One", "Kept Two"]);
     assert_eq!(by_name(&model, "Kept One")["assignee"], "Tito", "matched rows still pick up the caller sheet");
 }
+
+#[test]
+fn a_do_not_contact_on_an_unlisted_caller_row_still_blocks_a_master_row_with_the_same_phone() {
+    let model = run(
+        master(vec![json!(["m1", "Example Roofing", "(202) 555-0101", "Open", "", "2026-12-10", ""])]),
+        json!([["Business", "Phone", "Result", "Notes"], ["Example Roofing LLC", "(202) 555-0101", "Do not contact", ""]]),
+        &[],
+        vec![],
+    );
+    let lead = by_name(&model, "Example Roofing");
+    assert_eq!(lead["do_not_call"], true);
+    assert_eq!(lead["bucket"], Value::Null);
+    assert_eq!(model["businesses"].as_array().unwrap().len(), 1, "the caller row itself is still not listed");
+}
