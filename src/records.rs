@@ -17,11 +17,67 @@ pub struct Business {
     pub assignee: String,
     pub status: String,
     pub last_call: String,
+    pub last_text: String,
     pub result: String,
     pub follow_up: String,
     pub notes: String,
     pub do_not_call: bool,
+    pub outreach: Outreach,
+    #[serde(skip)]
+    pub former_ids: Vec<String>,
     pub bucket: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outreach {
+    #[default]
+    Open,
+    CallFirst,
+    NoSend,
+    Hold,
+    Screened,
+    WrongNumber,
+}
+
+impl Outreach {
+    pub fn off_queue(self) -> bool {
+        self != Self::Open
+    }
+
+    fn from_source(status: &str, result: &str, notes: &str, verdict: &str) -> Self {
+        let hold = [status, result, verdict].into_iter()
+            .chain(notes.split(['|', '\n']))
+            .any(|value| value.trim().trim_end_matches(['.', '!']).eq_ignore_ascii_case("hold"));
+        let notes = normalize(notes).replace('’', "'");
+        if [status, result].into_iter().any(is_wrong_number) {
+            Self::WrongNumber
+        } else if [status, result, verdict].iter().any(|value| is_screened(value))
+            || ["don't call:", "do not call:", "screened out before building", "skipped by the builder"]
+                .iter().any(|text| notes.contains(text))
+        {
+            Self::Screened
+        } else if hold || notes.contains("not an outreach lead") || notes.contains("not for outreach") {
+            Self::Hold
+        } else if notes.contains("not for sending") {
+            Self::NoSend
+        } else if ["do not send unless a call", "if nobody answers, do not text", "if nobody answers, don't text",
+            "confirm they are open before you text", "check they are still open before you text"]
+            .iter().any(|text| notes.contains(text))
+        {
+            Self::CallFirst
+        } else {
+            Self::Open
+        }
+    }
+}
+
+pub fn is_wrong_number(value: &str) -> bool {
+    matches!(normalize(value).trim_end_matches(['.', '!']), "wrong number" | "wrong-number")
+}
+
+fn is_screened(value: &str) -> bool {
+    matches!(normalize(value).trim_end_matches(['.', '!']), "do not return" | "screened out")
 }
 
 pub fn source_rows(master: &[Vec<String>], tito: &[Vec<String>]) -> Result<Vec<Business>, String> {
@@ -64,6 +120,9 @@ fn merge(primary: &mut Business, secondary: Business) {
     if primary.last_call.is_empty() {
         primary.last_call = secondary.last_call;
     }
+    if secondary.last_text > primary.last_text {
+        primary.last_text = secondary.last_text;
+    }
     if primary.follow_up.is_empty() {
         primary.follow_up = secondary.follow_up;
     }
@@ -80,6 +139,8 @@ fn merge(primary: &mut Business, secondary: Business) {
         primary.notes.push_str(&secondary.notes);
     }
     primary.do_not_call |= secondary.do_not_call;
+    primary.former_ids.push(secondary.id);
+    primary.outreach = primary.outreach.max(secondary.outreach);
 }
 
 fn read(rows: &[Vec<String>], master: bool) -> Result<Vec<Business>, String> {
@@ -131,6 +192,9 @@ fn parse_row(row: &[String], columns: &BTreeMap<String, usize>, master: bool) ->
     let phone = get(&["phone"]);
     let status = get(&["status"]);
     let result = get(&["result", "call outcome"]);
+    let notes = get(&["notes"]);
+    let reviewer_verdict = get(&["reviewer verdict"]);
+    let outreach = Outreach::from_source(&status, &result, &notes, &reviewer_verdict);
     let do_not_call = [&status, &result]
         .into_iter()
         .any(|value| is_no_contact(value));
@@ -154,6 +218,8 @@ fn parse_row(row: &[String], columns: &BTreeMap<String, usize>, master: bool) ->
         status,
         result,
         do_not_call,
+        outreach,
+        former_ids: Vec::new(),
         assignee,
         owner: get(&["owner first name", "ask for"]),
         trade: get(&["trade", "niche"]),
@@ -161,10 +227,11 @@ fn parse_row(row: &[String], columns: &BTreeMap<String, usize>, master: bool) ->
         site_problem: get(&["site problem", "one site problem"]),
         preview_url: get(&["preview page url", "preview page"]),
         video_url: get(&["video (drive link)", "video file"]),
-        reviewer_verdict: get(&["reviewer verdict"]),
+        reviewer_verdict,
         last_call: iso_date(&get(&["last call date"])),
+        last_text: iso_date(&get(&["last text date", "last sms date"])),
         follow_up: iso_date(&get(&["next follow-up date"])),
-        notes: get(&["notes"]),
+        notes,
         bucket: None,
     }
 }

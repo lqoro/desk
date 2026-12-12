@@ -1,9 +1,9 @@
-use crate::{is_no_contact, iso_date, records::Business};
+use crate::{is_no_contact, iso_date, phone_key, records::Business};
 use chrono::DateTime;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-const HEADER: [&str; 9] = [
+pub const HEADER: [&str; 12] = [
     "Save ID",
     "Business ID",
     "Logged at",
@@ -13,12 +13,15 @@ const HEADER: [&str; 9] = [
     "Note",
     "Previous follow-up",
     "Next follow-up date",
+    "Phone",
+    "Confirmed opt-out",
+    "Call date (Central)",
 ];
 
 #[derive(Serialize)]
 pub struct Calls {
     last_call: String,
-    result: String,
+    pub result: String,
     pub follow_up: String,
 }
 
@@ -35,6 +38,7 @@ pub struct Ledger {
 struct History {
     id: String,
     saved_at: String,
+    call_date: String,
     actor: String,
     note: String,
     changes: Vec<Change>,
@@ -47,22 +51,26 @@ struct Change {
 }
 
 pub struct Event {
+    pub business_id: String,
+    pub phone: Option<String>,
+    pub opt_out: bool,
     id: String,
     saved_at: String,
     actor: String,
     note: String,
     result: Option<(String, String)>,
     follow_up: Option<(String, String)>,
+    call_date: String,
 }
 
-pub fn journal_rows(rows: &[Vec<String>]) -> Result<BTreeMap<String, Vec<Event>>, String> {
-    if !rows
-        .first()
-        .is_some_and(|row| row.iter().map(String::as_str).eq(HEADER))
-    {
+pub fn journal_rows(rows: &[Vec<String>]) -> Result<Vec<Event>, String> {
+    let valid_header = |row: &Vec<String>| {
+        matches!(row.len(), 9 | 12) && row.iter().map(String::as_str).eq(HEADER[..row.len()].iter().copied())
+    };
+    if !rows.first().is_some_and(valid_header) {
         return Err("The Call Desk Log tab is missing its expected headers.".into());
     }
-    let mut by_business = BTreeMap::<String, Vec<Event>>::new();
+    let mut events = Vec::new();
     let mut seen = BTreeMap::<String, &Vec<String>>::new();
     for row in rows.iter().skip(1) {
         if row.iter().all(|cell| cell.trim().is_empty()) {
@@ -90,16 +98,30 @@ pub fn journal_rows(rows: &[Vec<String>]) -> Result<BTreeMap<String, Vec<Event>>
         {
             return Err("The Call Desk Log contains an invalid follow-up date.".into());
         }
-        by_business.entry(cell(1).into()).or_default().push(Event {
+        let phone = phone_key(cell(9));
+        let call_date = cell(11);
+        if (!cell(9).is_empty() && phone.is_none())
+            || !matches!(cell(10), "" | "Yes")
+            || (cell(10) == "Yes" && phone.is_none())
+            || (!call_date.is_empty() && iso_date(call_date) != call_date)
+        {
+            return Err("The Call Desk Log contains an invalid phone, opt-out or call date.".into());
+        }
+        events.push(Event {
+            business_id: cell(1).into(),
+            phone,
+            opt_out: cell(10) == "Yes"
+                || (row.len() <= 9 && (is_no_contact(cell(5)) || cell(5).eq_ignore_ascii_case("Do not return"))),
             id: cell(0).into(),
             saved_at: cell(2).into(),
             actor: cell(3).into(),
             note: cell(6).into(),
             result: previous(4)?,
             follow_up,
+            call_date: call_date.into(),
         });
     }
-    Ok(by_business)
+    Ok(events)
 }
 
 fn parse_change(before: &str, after: &str) -> Result<Option<(String, String)>, String> {
@@ -111,7 +133,7 @@ fn parse_change(before: &str, after: &str) -> Result<Option<(String, String)>, S
     Ok(Some((before, after.into())))
 }
 
-pub fn apply(lead: &Business, events: Vec<Event>) -> Ledger {
+pub fn apply<'a>(lead: &Business, events: impl Iterator<Item = &'a Event>) -> Ledger {
     let mut ledger = Ledger {
         revision: String::new(),
         do_not_call: lead.do_not_call,
@@ -125,8 +147,11 @@ pub fn apply(lead: &Business, events: Vec<Event>) -> Ledger {
     };
     for event in events {
         let mut changes = Vec::new();
-        if let Some((previous, next)) = event.result {
-            ledger.do_not_call |= is_no_contact(&next);
+        ledger.do_not_call |= event.opt_out;
+        if event.call_date > ledger.calls.last_call {
+            ledger.calls.last_call.clone_from(&event.call_date);
+        }
+        if let Some((previous, next)) = event.result.clone() {
             apply_change(
                 &mut ledger.calls.result,
                 &mut ledger.conflicts,
@@ -136,7 +161,7 @@ pub fn apply(lead: &Business, events: Vec<Event>) -> Ledger {
                 &mut changes,
             );
         }
-        if let Some((previous, next)) = event.follow_up {
+        if let Some((previous, next)) = event.follow_up.clone() {
             apply_change(
                 &mut ledger.calls.follow_up,
                 &mut ledger.conflicts,
@@ -147,10 +172,11 @@ pub fn apply(lead: &Business, events: Vec<Event>) -> Ledger {
             );
         }
         ledger.history.push(History {
-            id: event.id,
-            saved_at: event.saved_at,
-            actor: event.actor,
-            note: event.note,
+            id: event.id.clone(),
+            saved_at: event.saved_at.clone(),
+            call_date: event.call_date.clone(),
+            actor: event.actor.clone(),
+            note: event.note.clone(),
             changes,
         });
     }

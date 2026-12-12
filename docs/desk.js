@@ -1,11 +1,11 @@
 import initialize, { project } from "./ladder_desk.js";
+import { blocked } from "./contact.js";
 
 export const tabs = { master: "Master", tito: "Sheet1", access: "Desk access", dnc: "Do not contact", log: "Call Desk Log" };
-const columns = { master: "A:X", tito: "A:AA", access: "A1:B5", dnc: "A:A", log: "A:I" };
+const columns = { master: "A:X", tito: "A:S", access: "A1:B5", dnc: "A:A", log: "A:L" };
 const ranges = Object.fromEntries(Object.entries(tabs).map(([key, tab]) => [key, "'" + tab + "'!" + columns[key]]));
 const sheetsOrigin = "https://sheets.googleapis.com/v4/spreadsheets";
 const userInfo = "https://openidconnect.googleapis.com/v1/userinfo";
-const callFields = ["result", "follow_up"];
 let engine;
 
 function problem(status, detail, response = {}) {
@@ -84,98 +84,100 @@ function account(profile, rows) {
   };
 }
 
-function makeEvent(id, request, before, actor) {
-  const validDate = request.follow_up === "" || /^\d{4}-\d{2}-\d{2}$/.test(request.follow_up ?? "");
-  if (!/^[0-9a-f-]{36}$/.test(request.request_id ?? "") ||
-      !Number.isFinite(Date.parse(request.saved_at)) ||
-      request.result?.length > 500 || request.note?.length > 4000 ||
-      ("follow_up" in request && !validDate) || ![...callFields, "note"].some((key) => key in request)) {
-    throw problem(400, "Enter a valid call outcome, note or follow-up date.");
-  }
-  const previous = (field) => field in request ? JSON.stringify([before[field]]) : "";
-  return [request.request_id, id, request.saved_at, actor, previous("result"),
-    request.result ?? "", request.note ?? "", previous("follow_up"), request.follow_up ?? ""];
-}
-
-export function appendCall(sheetId, row) {
-  return {
-    requests: [{ appendCells: {
-      sheetId, fields: "userEnteredValue",
-      rows: [{ values: row.map((stringValue) => ({ userEnteredValue: { stringValue } })) }],
-    } }],
-  };
-}
-
-export function createDeskClient(fetcher, getAccessToken, canWrite = false) {
+export function createDeskClient(fetcher, getAccessToken, writerUrl = "") {
   let session;
-  let last;
+  let cache;
   const load = async (current) => {
-    const { masterId, titoId, token } = current;
-    const [[master, do_not_contact, events], [tito]] = await Promise.all([
-      values(fetcher, masterId, ["master", "dnc", "log"], token),
+    const { masterId, titoId, token, journalId } = current;
+    const [[master, stops, baseEvents, access], [tito], [journalStops, journalEvents]] = await Promise.all([
+      values(fetcher, masterId, ["master", "dnc", "log", "access"], token),
       values(fetcher, titoId, ["tito"], token),
+      journalId ? values(fetcher, journalId, ["dnc", "log"], token) : [null, null],
     ]);
     engine ??= initialize();
     await engine;
     if (session !== current) throw problem(401, "Your Google session ended. Sign in again.");
-    try {
-      last = JSON.parse(project(JSON.stringify({
-        master, tito, do_not_contact, events, today: chicagoDate(), source_updated_at: new Date().toISOString(),
-      })));
-      return last;
-    } catch (error) {
-      throw problem(422, typeof error === "string" ? error : "Couldn’t read the spreadsheet data.");
+    const approved = account(current.profile, access);
+    if (approved.actor !== current.actor || approved.titoId !== current.titoId) {
+      throw problem(403, "The Desk access settings changed. Sign out and use the approved account and spreadsheet.");
     }
+    try {
+      if (journalStops && journalStops[0]?.[0] !== "Phone") throw new Error("The writer’s suppression list is unavailable.");
+      return JSON.parse(project(JSON.stringify({
+        master, tito, do_not_contact: [...stops, ...(journalStops?.slice(1) ?? [])],
+        events: journalEvents ? [journalEvents[0], ...baseEvents.slice(1), ...journalEvents.slice(1)] : baseEvents,
+        today: chicagoDate(), source_updated_at: new Date().toISOString(),
+      })));
+    } catch (error) {
+      throw problem(422, typeof error === "string" ? error : error.message || "Couldn’t read the spreadsheet data.");
+    }
+  };
+
+  // One sheet snapshot serves the list and any business opened within `maxAge` ms. Saves always re-read.
+  const snapshot = (current, maxAge) => {
+    if (maxAge > 0 && cache?.session === current && Date.now() - cache.at <= maxAge) return cache.promise;
+    const promise = load(current);
+    cache = { session: current, at: Date.now(), promise };
+    promise.catch(() => { if (cache?.promise === promise) cache = undefined; });
+    return promise;
   };
 
   const save = async (current, id, request) => {
-    if (!canWrite) throw problem(403, "This deployment is read-only.");
-    const before = getDetail(await load(current), id);
+    if (!current.journalId) throw problem(403, "This deployment is read-only.");
+    const before = getDetail(await snapshot(current, 0), id);
     if (before.state.history.some((item) => item.id === request.request_id)) return before;
-    if (before.state.do_not_call) throw problem(409, "This business is on the do-not-contact list.");
+    if (blocked(before)) {
+      throw problem(409, "Outreach is blocked for this business.", before);
+    }
     if (request.revision !== before.state.revision) throw problem(409, "This business has a newer update.", before);
-    const row = makeEvent(id, request, before.state.calls, current.actor);
-    const base = sheetsOrigin + "/" + current.masterId;
-    const info = await json(fetcher, base + "?fields=sheets(properties(sheetId,title))", current.token);
-    const log = info.sheets?.find((sheet) => sheet.properties?.title === tabs.log)?.properties;
-    if (!Number.isInteger(log?.sheetId) || session !== current) throw problem(409, "The call log is unavailable.");
     try {
-      await json(fetcher, base + ":batchUpdate", current.token, appendCall(log.sheetId, row));
+      await json(fetcher, writerUrl, current.token, { ...request, business_id: id });
     } catch (error) {
+      if (error.status === 409) {
+        throw problem(409, "The call desk changed while this tab was open.", getDetail(await snapshot(current, 0), id));
+      }
       if (error.status < 500) throw error;
-      const checked = await load(current).catch(() => null);
+      const checked = await snapshot(current, 0).catch(() => null);
       if (checked?.details?.[id]?.state.history.some((item) => item.id === request.request_id)) return checked.details[id];
       throw problem(503, "Couldn’t confirm the save. Keep this form open and retry to check the same update.");
     }
-    return getDetail(await load(current), id);
+    return getDetail(await snapshot(current, 0), id);
   };
 
   return {
-    async signIn(link) {
+    async signIn(link, expectedIdentity, options = {}) {
       const masterId = spreadsheetId(link);
-      const token = await getAccessToken();
+      const token = await getAccessToken(options);
       const profile = await json(fetcher, userInfo, token);
+      const fixed = writerUrl ? await json(fetcher, writerUrl, token) : null;
+      if (fixed && fixed.masterId !== masterId) throw problem(403, "Use the approved Master spreadsheet link.");
       const [access] = await values(fetcher, masterId, ["access"], token);
       const user = account(profile, access);
-      session = { ...user, masterId, token };
-      return { actor: user.actor, display_name: user.display_name, can_write: canWrite };
+      const identity = JSON.stringify([profile.sub ?? profile.email, masterId, user.titoId]);
+      if (expectedIdentity && expectedIdentity !== identity) {
+        throw problem(403, "Sign in with the same Google account and Master spreadsheet to recover your draft.");
+      }
+      if (fixed && fixed.titoId !== user.titoId) throw problem(403, "The linked Tito spreadsheet has changed.");
+      const journalId = fixed ? spreadsheetId(fixed.journalId) : null;
+      cache = undefined;
+      session = { ...user, masterId, token, journalId, profile };
+      return { actor: user.actor, display_name: user.display_name, can_write: Boolean(journalId), identity };
     },
     clear() {
       const token = session?.token;
       session = undefined;
-      last = undefined;
+      cache = undefined;
       return token;
     },
     async request(path, options) {
       const current = session;
       if (!current) throw problem(401, "Sign in with Google to open the call desk.");
       if (path === "/api/businesses") {
-        const { businesses, today, source_updated_at } = await load(current);
-        return { businesses, today, source_updated_at };
+        return snapshot(current, 0);
       }
       const id = decodeURIComponent(path.slice("/api/businesses/".length));
       if (options?.method === "PUT") return save(current, id, JSON.parse(options.body));
-      return getDetail(last ?? await load(current), id);
+      return getDetail(await snapshot(current, 60_000), id);
     },
   };
 }

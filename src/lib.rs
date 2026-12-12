@@ -6,9 +6,11 @@ use wasm_bindgen::prelude::*;
 
 mod journal;
 mod records;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod writer;
 
 use journal::{Ledger, apply, journal_rows};
-use records::{Business, source_rows};
+use records::{Business, Outreach, is_wrong_number, source_rows};
 
 #[derive(Deserialize)]
 struct Input {
@@ -40,11 +42,31 @@ pub fn project(raw: &str) -> Result<String, String> {
     let today = date(&input.today).ok_or("Couldn’t determine today’s date.")?;
     let mut businesses = source_rows(&input.master, &input.tito)?;
     let mut blocked = blocked_phones(&input.do_not_contact)?;
-    let mut events = journal_rows(&input.events)?;
+    let events = journal_rows(&input.events)?;
+    let active_ids: BTreeSet<_> = businesses.iter()
+        .flat_map(|business| std::iter::once(&business.id).chain(&business.former_ids))
+        .collect();
+    let mut phone_counts = BTreeMap::new();
+    for business in &businesses {
+        if let Some(phone) = phone_key(&business.phone) {
+            *phone_counts.entry(phone).or_insert(0) += 1;
+        }
+    }
+    blocked.extend(events.iter().filter(|event| event.opt_out).filter_map(|event| event.phone.clone()));
     let mut details = BTreeMap::new();
 
     for business in &businesses {
-        let ledger = apply(business, events.remove(&business.id).unwrap_or_default());
+        let phone = phone_key(&business.phone);
+        let history = events.iter().filter(|event| {
+            let same_id = event.business_id == business.id || business.former_ids.contains(&event.business_id);
+            match &event.phone {
+                None => same_id,
+                Some(event_phone) => phone.as_ref() == Some(event_phone)
+                    && (same_id || (!active_ids.contains(&event.business_id)
+                        && phone_counts.get(event_phone) == Some(&1))),
+            }
+        });
+        let ledger = apply(business, history);
         if ledger.do_not_call
             && let Some(phone) = phone_key(&business.phone)
         {
@@ -65,9 +87,13 @@ pub fn project(raw: &str) -> Result<String, String> {
             .ok_or("Incomplete business record.")?;
         business.do_not_call = detail.state.do_not_call
             || phone_key(&business.phone).is_some_and(|phone| blocked.contains(&phone));
+        if is_wrong_number(&detail.state.calls.result) {
+            business.outreach = Outreach::WrongNumber;
+        }
         detail.state.do_not_call = business.do_not_call;
         detail.state.revision = fingerprint(&(&*business, &detail.state));
         detail.business.do_not_call = business.do_not_call;
+        detail.business.outreach = business.outreach;
         business.follow_up = detail.state.calls.follow_up.clone();
         business.bucket = follow_up_bucket(business, today);
     }
@@ -97,6 +123,7 @@ fn blocked_phones(rows: &[Vec<String>]) -> Result<BTreeSet<String>, String> {
 
 fn follow_up_bucket(business: &Business, today: NaiveDate) -> Option<&'static str> {
     if business.do_not_call
+        || business.outreach.off_queue()
         || matches!(
             normalize(&business.status).as_str(),
             "won" | "lost" | "closed" | "bad fit"
@@ -134,16 +161,17 @@ fn normalize(value: &str) -> String {
 fn is_no_contact(value: &str) -> bool {
     matches!(
         normalize(value).trim_end_matches(['.', '!']),
-        "do not return"
-            | "do not contact"
+        "do not contact"
             | "do not call"
+            | "don't call"
             | "stop"
-            | "screened out"
+            | "not interested"
             | "dnc"
             | "opted out"
             | "opt-out"
             | "opt out"
             | "unsubscribe"
+            | "asked to stop"
     )
 }
 

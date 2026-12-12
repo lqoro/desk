@@ -4,10 +4,14 @@
   <meta charset="utf-8">
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; font-src 'self'; connect-src 'self' https://accounts.google.com/gsi/ https://sheets.googleapis.com https://openidconnect.googleapis.com; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style 'sha256-88QphsXJQwxKP9xXR175ZSMzpaq6Swzj9u3QQ+G2Wig='; font-src 'self'; connect-src 'self' http://127.0.0.1:47615 https://accounts.google.com/gsi/ https://sheets.googleapis.com https://openidconnect.googleapis.com https://oauth2.googleapis.com/revoke; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#eef3f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f141a" media="(prefers-color-scheme: dark)">
   <title>Call desk | Ladder Leads</title>
   <link rel="stylesheet" href="./app.css">
+  <script src="./theme.js"></script>
   <script src="./app.js" type="module"></script>
 </head>
 <body>
@@ -19,6 +23,7 @@
     </div>
     <p id="snapshot" class="snapshot" role="status">Signed out</p>
     <div class="header-actions">
+      <button class="plain-button theme-button" id="theme" type="button" aria-label="Colour theme: system. Activate to change.">System</button>
       <span id="whoami" class="who" hidden></span>
       <button class="plain-button" id="refresh" type="button" hidden>Refresh</button>
       <button class="plain-button" id="signout" type="button" hidden>Sign out</button>
@@ -30,7 +35,12 @@
       <h1>Sign in to the call desk</h1>
       <p class="muted">Use the Google account that already has access to the Ladder Leads sheets.</p>
       <p id="login-error" role="alert" class="notice warn" hidden></p>
+      <div id="scope-notice" class="notice warn scope-notice" role="alert" hidden>
+        <p id="scope-message"></p>
+        <button id="scope-retry" class="plain-button" type="button">Try again</button>
+      </div>
       <label>Master spreadsheet link<input name="master" type="url" autocomplete="off" placeholder="https://docs.google.com/spreadsheets/…" required></label>
+      <p class="hint">Google will ask what to share. Keep <strong>See all your Google Sheets spreadsheets</strong> ticked, then tap Continue.</p>
       <button class="primary" type="submit">Continue with Google</button>
     </form>
   </main>
@@ -54,6 +64,10 @@
             <p id="central-date" class="muted">Central time</p>
             <p class="muted mobile-snapshot" id="mobile-snapshot"></p>
           </div>
+          <div class="title-actions">
+            <button id="start-calling" class="primary start-calling" type="button" disabled>Start calling</button>
+            <button id="test-cue" class="plain-button" type="button">Test Cue connection</button>
+          </div>
           <label class="mobile-scope"><span class="sr-only">Assigned caller</span>
             <select id="mobile-caller">
               <option value="all">All callers</option><option value="tito">Tito</option><option value="user">You</option>
@@ -61,6 +75,10 @@
           </label>
         </div>
         <p id="load-error" role="alert" class="notice warn" hidden></p>
+        <div id="cue-test" class="cue-test" hidden>
+          <p id="cue-test-text" role="status"></p>
+          <div id="cue-test-fix" class="problem-actions"></div>
+        </div>
         <div class="work-grid">
           <div class="lists">
             <section aria-labelledby="queue-title" class="queue">
@@ -71,12 +89,11 @@
                 </div>
               </div>
               <div class="queue-strip" id="queue-scopes" role="group" aria-label="Follow-up filter">
-                <button type="button" data-bucket="due" aria-pressed="true"><span>Due now</span><strong id="count-due">–</strong></button>
-                <button type="button" data-bucket="overdue" aria-pressed="false"><span>Overdue</span><strong id="count-overdue">–</strong></button>
+                <button type="button" data-bucket="overdue" aria-pressed="true"><span>Overdue</span><strong id="count-overdue">–</strong></button>
                 <button type="button" data-bucket="today" aria-pressed="false"><span>Today</span><strong id="count-today">–</strong></button>
                 <button type="button" data-bucket="upcoming" aria-pressed="false"><span>Upcoming</span><strong id="count-upcoming">–</strong></button>
               </div>
-              <ul id="queue-list" class="lead-list"></ul>
+              <ul id="queue-list" class="lead-list" aria-busy="true"></ul>
               <p id="queue-empty" class="empty">Loading follow-ups…</p>
               <button id="more-queue" class="more-button" type="button" hidden>Show more follow-ups</button>
             </section>
@@ -86,11 +103,12 @@
                 <h2 id="business-title">Businesses</h2>
                 <p class="muted" id="business-count" aria-live="polite"></p>
               </div>
-              <label class="search">
-                <span class="sr-only">Search businesses</span>
+              <div class="search">
+                <label for="search" class="sr-only">Search businesses</label>
                 <input type="search" id="search" placeholder="Search name, city, trade, or phone" autocomplete="off">
-              </label>
-              <ul id="business-list" class="lead-list"></ul>
+                <button id="clear-search" class="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+              </div>
+              <ul id="business-list" class="lead-list" aria-busy="true"></ul>
               <p id="business-empty" class="empty">Loading businesses…</p>
               <button id="more-business" class="more-button" type="button" hidden>Show more businesses</button>
             </section>
@@ -101,6 +119,7 @@
             <p class="empty detail-empty" id="detail-empty">Select a business to see its contact details, preview and call history.</p>
             <p class="notice warn" id="detail-error" role="alert" hidden></p>
             <div id="detail-body" hidden>
+              <p id="restriction" class="restriction" role="status" hidden></p>
               <header class="detail-head">
                 <p id="detail-status" class="muted"></p>
                 <h2 id="detail-name" tabindex="-1"></h2>
@@ -108,7 +127,8 @@
               </header>
               <div id="contact" class="contact"></div>
               <div id="asset-links" class="asset-links"></div>
-              <p id="dnc-notice" class="notice warn" hidden>Do not contact this business.</p>
+              <button id="cue-copy" type="button" class="plain-button cue-detail-button" aria-describedby="cue-privacy">Copy for Cue</button>
+              <p id="cue-privacy" class="hint">The clipboard holds the phone number and notes in plain text. Keep Windows clipboard history and sync off.</p>
               <form id="call-form">
                 <h3>Log a call</h3>
                 <p id="upstream-conflict" class="notice warn" hidden></p>
@@ -117,8 +137,10 @@
                   <label>Follow-up<input type="date" name="follow_up"></label>
                 </div>
                 <label>Call outcome<input name="result" maxlength="500" type="text" list="outcomes" placeholder="e.g. Left voicemail"></label>
-                <datalist id="outcomes"><option>Left voicemail</option><option>No answer</option><option>Callback requested</option><option>Replied</option><option>Booked</option><option>Do not return</option></datalist>
+                <datalist id="outcomes"><option>Left voicemail</option><option>No answer</option><option>Reached by phone</option><option>Confirmed open by phone</option><option>Callback requested</option><option>Replied</option><option>Booked</option></datalist>
                 <label>Add a note<textarea name="note" maxlength="4000" rows="3" placeholder="What happened and what’s next?"></textarea></label>
+                <label class="check-field"><input name="called" type="checkbox"> I placed a call</label>
+                <label class="check-field"><input name="opt_out" type="checkbox"> Confirmed opt-out. Block this phone number.</label>
                 <div class="submit-row">
                   <label>Logged by<select name="actor"><option value="User">You</option><option value="Tito">Tito</option></select></label>
                   <button class="primary" type="submit">Save update</button>
@@ -136,14 +158,67 @@
               </section>
               <section class="source-notes" aria-labelledby="source-title">
                 <h3 id="source-title">Notes from Google Sheets</h3>
-                <p id="source-note"></p>
+                <div id="source-note" class="note-list"></div>
                 <p id="source-site"></p>
               </section>
             </div>
           </aside>
         </div>
       </div>
+
+    <section id="calling" class="calling" aria-labelledby="calling-title" hidden>
+      <header class="calling-bar">
+        <button id="calling-exit" class="plain-button" type="button">← Back to desk</button>
+        <h1 id="calling-title">Calling</h1>
+        <p id="calling-progress" class="muted" role="status"></p>
+      </header>
+      <p id="cue-status" class="cue-status" role="status"></p>
+      <p id="phone-note" class="notice warn" hidden>Cue coaching needs the PC. On this phone, Call just dials. Pick the outcome afterwards.</p>
+      <div id="calling-card" class="calling-card">
+        <p id="calling-restriction" class="restriction" role="status" hidden></p>
+        <h2 id="calling-name" tabindex="-1"></h2>
+        <p id="calling-meta" class="muted"></p>
+        <p id="calling-phone" class="calling-phone"></p>
+        <p id="calling-last" class="calling-last"></p>
+        <button id="calling-call" class="call-button" type="button">Call</button>
+        <div id="calling-problem" class="notice warn calling-problem" role="alert" hidden>
+          <p id="calling-problem-text"></p>
+          <div id="calling-problem-fix" class="problem-actions"></div>
+        </div>
+      </div>
+      <div id="calling-after" class="calling-after" hidden>
+        <h3>How did it go?</h3>
+        <p id="calling-dial-hint" class="notice warn" role="status" hidden></p>
+        <button id="calling-dial-now" type="button" class="plain-button" hidden>Dial now</button>
+        <p id="calling-cue-hint" class="calling-hint" role="status"></p>
+        <div id="outcome-buttons" class="outcome-grid" role="group" aria-label="Call outcome"></div>
+        <label class="followup-field">Follow-up on <input id="calling-date" type="date" disabled></label>
+        <div class="next-row">
+          <button id="calling-next" class="next-button" type="button" disabled>Next →</button>
+          <button id="calling-skip" class="plain-button" type="button">Skip this business</button>
+        </div>
+      </div>
+      <div id="calling-done" class="calling-done" hidden>
+        <h2>That’s everyone due now</h2>
+        <p id="calling-done-text" class="muted"></p>
+      </div>
+      <footer class="calling-foot">
+        <p id="calling-drafts-note" class="muted" role="status"></p>
+        <button id="calling-copy-drafts" class="plain-button" type="button" disabled>Copy my outcomes</button>
+        <p class="muted keys">Keys: C call · 1–7 outcome · N next · S skip</p>
+      </footer>
+    </section>
+    <div id="coach" class="coach" role="dialog" aria-labelledby="coach-title" aria-modal="false" hidden>
+      <p class="coach-step" id="coach-step"></p>
+      <h2 id="coach-title"></h2>
+      <p id="coach-text"></p>
+      <div class="coach-actions">
+        <button id="coach-skip" class="plain-button" type="button">Skip tips</button>
+        <button id="coach-next" class="primary" type="button">Next</button>
+      </div>
+    </div>
     </main>
   </div>
+  <div id="cue-toast" class="cue-toast" role="status"></div>
 </body>
 </html>
