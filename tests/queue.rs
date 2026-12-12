@@ -48,8 +48,8 @@ fn a_stop_recorded_for_a_tito_only_lead_survives_the_lead_getting_a_master_id() 
         &[],
         vec![stop_event("a0000000-0000-4000-8000-000000000001", tito_id, "2025550111")],
     );
-    // The lead is not yet in Master; the stop is by phone, so it holds regardless of its ID.
-    assert_eq!(by_name(&before, "Example Fencing")["do_not_call"], true);
+    // The lead is not in Master, so the desk does not list it at all.
+    assert!(before["businesses"].as_array().unwrap().is_empty(), "a caller-sheet row outside Master is not listed");
 
     let after = run(
         master(vec![json!(["master-9", "Example Fencing", "(202) 555-0111", "Open", "", "2026-12-10", ""])]),
@@ -145,4 +145,24 @@ fn conditional_restrictions_are_enforced_on_both_sheets() {
         assert_eq!(business["bucket"], Value::Null, "{name} must be off the active queue");
         assert_eq!(business["do_not_call"], false, "{name} is a restriction, not an opt-out");
     }
+}
+
+#[test]
+fn the_desk_lists_exactly_the_master_rows_however_many_caller_rows_there_are() {
+    let model = run(
+        master(vec![
+            json!(["m1", "Kept One", "(202) 555-0160", "Open", "", "2026-12-10", ""]),
+            json!(["m2", "Kept Two", "(202) 555-0161", "Open", "", "2026-12-10", ""]),
+        ]),
+        tito(vec![
+            json!(["Kept One", "(202) 555-0160", "Called", ""]),
+            json!(["Moved Out Co", "(202) 555-0162", "", ""]),
+            json!(["Another Moved Out", "(202) 555-0163", "", ""]),
+        ]),
+        &[],
+        vec![],
+    );
+    let names: Vec<_> = model["businesses"].as_array().unwrap().iter().map(|b| b["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Kept One", "Kept Two"]);
+    assert_eq!(by_name(&model, "Kept One")["assignee"], "Tito", "matched rows still pick up the caller sheet");
 }

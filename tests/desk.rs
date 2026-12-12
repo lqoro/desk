@@ -76,7 +76,7 @@ fn matches_caller_rows_and_hides_opted_out_follow_ups() {
         journal(),
     );
     let records = model["businesses"].as_array().unwrap();
-    assert_eq!(records.len(), 3);
+    assert_eq!(records.len(), 2, "the unmatched caller row (Example HVAC) is not listed");
     assert_eq!(records[0]["assignee"], "Tito");
     assert_eq!(records[0]["bucket"], "overdue");
     assert_eq!(records[1]["do_not_call"], true);

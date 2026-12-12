@@ -91,8 +91,9 @@ pub fn source_rows(master: &[Vec<String>], tito: &[Vec<String>]) -> Result<Vec<B
     }
     let mut used = BTreeSet::new();
     for lead in secondary {
+        // Master is the roster. A caller-sheet row that matches no Master row is not listed as a business
+        // (it is usually a lead that was moved out of Master), so it cannot add rows to the desk.
         let Some(indices) = matching_key(&lead).and_then(|key| matches.get(&key)) else {
-            primary.push(lead);
             continue;
         };
         if indices.len() != 1 || !used.insert(indices[0]) {
