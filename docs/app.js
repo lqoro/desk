@@ -1,5 +1,5 @@
 import { createGoogleDesk } from "./google.js";
-import { blocked, outreachLinks, restrictionKey, restrictions, splitNotes } from "./contact.js";
+import { blocked, notNeeded, outreachLinks, restrictionKey, restrictions, splitNotes } from "./contact.js";
 import { buildCueCard, copyCueCard } from "./cue.js";
 import { createCueLink } from "./handoff.js";
 import { createCalling } from "./calling-ui.js";
@@ -99,7 +99,7 @@ function renderLists() {
   const scoped = state.data.businesses.filter((lead) => state.caller === "all" || typeOf(lead.assignee) === state.caller);
   const grouped = { overdue: [], today: [], upcoming: [] };
   for (const lead of scoped) {
-    if (lead.bucket && !state.stale) grouped[lead.bucket].push(lead);
+    if (lead.bucket && !state.stale && !notNeeded(lead)) grouped[lead.bucket].push(lead);
   }
   for (const leads of Object.values(grouped)) {
     leads.sort((a, b) => a.follow_up.localeCompare(b.follow_up) || a.name.localeCompare(b.name));
@@ -127,10 +127,16 @@ function renderLists() {
     return searchKey(text).includes(query) ||
       (digits.length >= 3 && !/[a-z]/.test(query) && phoneDigits(lead.phone).includes(digits));
   }).sort((a, b) => a.name.localeCompare(b.name));
-  $("business-count").textContent = `${matches.length} ${matches.length === 1 ? "business" : "businesses"}`;
+  const parked = matches.filter(notNeeded);
+  const active = matches.filter((lead) => !notNeeded(lead));
+  $("business-count").textContent = `${active.length} ${active.length === 1 ? "business" : "businesses"}`;
   $("clear-search").hidden = !$("search").value;
-  renderRows("business", matches, state.businessLimit, query
+  renderRows("business", active, state.businessLimit, query
     ? `No businesses match “${$("search").value.trim()}”.` : "No businesses for this caller.");
+  $("not-needed").hidden = !parked.length;
+  $("not-needed").open = Boolean(query) && parked.length > 0;
+  $("not-needed-title").textContent = `Not needed (${parked.length})`;
+  $("not-needed-list").replaceChildren(...parked.map((lead) => leadRow(lead, false)));
   calling?.update();
 }
 
@@ -190,6 +196,7 @@ function cueBlockReason(detail) {
     outreach: detail.business.outreach,
   });
   if (blocked(detail)) return `${restrictions[kind][0]}: not copyable`;
+  if (notNeeded(detail.business)) return "Not needed: not copyable";
   return state.stale ? "Refresh to copy for Cue" : "";
 }
 
@@ -569,7 +576,7 @@ function clearSearch() {
 }
 $("more-queue").addEventListener("click", () => { state.queueLimit += 20; renderLists(); });
 $("more-business").addEventListener("click", () => { state.businessLimit += 30; renderLists(); });
-for (const list of [$("queue-list"), $("business-list")]) {
+for (const list of [$("queue-list"), $("business-list"), $("not-needed-list")]) {
   list.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (button?.dataset.cue) void copyForCue(button.dataset.cue);
@@ -615,7 +622,7 @@ function showLogin(message = "", { keepOutcomes = false } = {}) {
   state.bucketChosen = false;
   form.reset();
   $("search").value = "";
-  for (const id of ["queue-list", "business-list", "history-list", "asset-links", "contact"]) $(id).replaceChildren();
+  for (const id of ["queue-list", "business-list", "not-needed-list", "history-list", "asset-links", "contact"]) $(id).replaceChildren();
   for (const id of ["detail-name", "detail-status", "detail-subtitle", "source-site"]) label(id, "");
   $("source-note").replaceChildren();
   document.querySelector(".shell").hidden = true;

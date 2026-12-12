@@ -369,3 +369,5 @@ textarea { resize: vertical; }
 .followup-field input { flex: 1; min-width: 0; }
 .calling-after .notice { margin: 0 0 10px; font-size: 14px; }
 #phone-note { margin-bottom: 12px; font-size: 14px; }
+.not-needed { margin-top: 18px; }
+.not-needed summary { cursor: pointer; font-weight: 600; min-height: 32px; }

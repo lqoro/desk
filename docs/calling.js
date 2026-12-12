@@ -1,4 +1,4 @@
-import { blocked, restrictionKey, restrictions } from "./contact.js";
+import { blocked, notNeeded, restrictionKey, restrictions } from "./contact.js";
 
 // One entry per outcome button. `code` is the same word Cue uses in its suggestion (cue-desk-handoff-v1.md).
 // `edits` has the exact shape of a Call Desk save, so a draft can be sent unchanged once the writer is approved.
@@ -73,7 +73,7 @@ export function callQueue(data, caller, doneIds, includeUpcoming = false) {
   const wanted = new Set(includeUpcoming ? ["overdue", "today", "upcoming"] : ["overdue", "today"]);
   const order = { overdue: 0, today: 1, upcoming: 2 };
   const scoped = (data?.businesses ?? []).filter((lead) =>
-    lead.bucket && wanted.has(lead.bucket) && (caller === "all" || lead.assignee.trim().toLowerCase() === caller));
+    lead.bucket && !notNeeded(lead) && wanted.has(lead.bucket) && (caller === "all" || lead.assignee.trim().toLowerCase() === caller));
   scoped.sort((a, b) => order[a.bucket] - order[b.bucket] || a.follow_up.localeCompare(b.follow_up) || a.name.localeCompare(b.name));
   const ready = [];
   const skipped = [];

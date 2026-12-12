@@ -16,6 +16,8 @@ const master = [
   ["demo-6", "Maple Paving", "(202) 555-0107", "Example City", "Paving", "Open", "Wrong number", "Tito", sampleDate(-4), ""],
   ["demo-7", "Cedar Gutters", "(202) 555-0108", "Example City", "Gutters", "Open", "", "Tito", sampleDate(6), ""],
   ["demo-8", "Owner Only Painting", "(202) 555-0109", "Example City", "Painting", "Open", "", "User", sampleDate(-9), ""],
+  ["demo-9", "Screened Example Roofing", "(202) 555-0110", "Example City", "Roofing", "Open", "Screened out", "Tito", sampleDate(-2), ""],
+  ["demo-10", "Dropped Example Fence", "(202) 555-0111", "Example City", "Fencing", "Dropped", "", "Tito", sampleDate(-1), ""],
 ];
 const tito = [["Business", "Phone", "Trade", "City", "Result"]];
 const headers = ["Save ID", "Business ID", "Logged at", "Caller", "Previous outcome", "Call outcome", "Note",

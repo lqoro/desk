@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addBusinessDays, callQueue, draftsText, followUpFor, makeDraft, outcomeByCode, outcomes, readSuggestion, skipReason } from "../docs/calling.js";
+import { notNeeded } from "../docs/contact.js";
 import { createCueLink, testCard } from "../docs/handoff.js";
 import { buildCueCard } from "../docs/cue.js";
 import { startFakeCue } from "../tools/fake-cue-bridge.mjs";
@@ -63,7 +64,7 @@ test("queue: due first, oldest first, skips off-limits, done and callers", () =>
   ] };
   const { ready, skipped } = callQueue(data, "tito", new Set(["old"]));
   assert.deepEqual(ready.map((item) => item.id), ["older", "care", "today"]);
-  assert.deepEqual(skipped.map(({ lead: item }) => item.id).sort(), ["dnc", "hold", "nophone", "screen", "wrong"]);
+  assert.deepEqual(skipped.map(({ lead: item }) => item.id).sort(), ["dnc", "hold", "nophone", "wrong"]);
   assert.equal(callQueue(data, "all", new Set()).ready.at(0).id, "user");
   assert.equal(skipReason(lead({ do_not_call: true })), "Do not contact");
 });
@@ -151,4 +152,18 @@ test("Test Cue connection gives up in about three seconds when Cue is not there"
   const took = Date.now() - started;
   assert.deepEqual(result, { ok: false, reason: "unreachable" });
   assert.ok(took >= 2500 && took < 5000, `took ${took} ms`);
+});
+
+test("not needed, dropped and screened rows never reach the calling list", () => {
+  const data = { businesses: [
+    lead({ id: "ok", name: "Kept" }),
+    lead({ id: "screened", name: "AG Roofing Irving", outreach: "screened" }),
+    lead({ id: "dropped", name: "Dropped Co", status: "Dropped" }),
+    lead({ id: "nn", name: "Not Needed Co", status: "Not needed." }),
+    lead({ id: "nnr", name: "Result Co", result: "Screened out" }),
+  ] };
+  const list = callQueue(data, "all", new Set(), true);
+  assert.deepEqual([...list.ready, ...list.skipped.map((item) => item.lead ?? item)].map((item) => (item.lead ?? item).id), ["ok"]);
+  assert.equal(notNeeded(lead({ status: "Contacted" })), false);
+  assert.equal(notNeeded(lead({ outreach: "hold" })), false);
 });

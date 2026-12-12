@@ -8,6 +8,13 @@ export const restrictions = {
   call_first: ["Call first", "Only send after a call confirms they are open. If nobody answers, do not text.", "care"],
 };
 
+const parkedWords = new Set(["not needed", "dropped", "screened out", "do not return"]);
+/** Rows that must never reach the follow-up queue or Start calling, and sit in the collapsed "Not needed" list. */
+export function notNeeded(lead) {
+  if (lead.outreach === "screened") return true;
+  return [lead.status, lead.result].some((value) => parkedWords.has(String(value ?? "").trim().replace(/[.!]+$/, "").toLowerCase()));
+}
+
 export function restrictionKey(lead) {
   if (lead.do_not_call) return "do_not_call";
   return Object.hasOwn(restrictions, lead.outreach) ? lead.outreach : null;
